@@ -1,0 +1,10 @@
+services:
+  relay:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file: .env
+    volumes:
+      - ./private_key.p8:/private_key.p8:ro
+      - ./data:/app/data
