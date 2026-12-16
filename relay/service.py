@@ -64,17 +64,12 @@ def _live_activity_targets(
         devices = session.exec(
             select(Device).where(Device.hub_key_hash == hub.key_hash, col(Device.push_to_start_token).is_not(None))
         )
-        targets += [
-            Target(
-                "live_activity",
-                live_activity_message(
-                    device.push_to_start_token, device.environment, "start", content_state, timestamp, now
-                ),
-                _forget_device_token(device, "push_to_start_token"),
-            )
-            for device in devices
-            if device.device_id not in running_on and device.push_to_start_token
-        ]
+        for device in devices:
+            token = device.push_to_start_token
+            if token is None or device.device_id in running_on:
+                continue
+            message = live_activity_message(token, device.environment, "start", content_state, timestamp, now)
+            targets.append(Target("live_activity", message, _forget_device_token(device, "push_to_start_token")))
     return targets
 
 
@@ -82,11 +77,13 @@ def _widget_targets(session: Session, hub: Hub) -> list[Target]:
     devices = session.exec(
         select(Device).where(Device.hub_key_hash == hub.key_hash, col(Device.widget_token).is_not(None))
     )
-    return [
-        Target("widgets", widget_message(device.widget_token, device.environment), _forget_device_token(device, "widget_token"))
-        for device in devices
-        if device.widget_token
-    ]
+    targets = []
+    for device in devices:
+        token = device.widget_token
+        if token is not None:
+            message = widget_message(token, device.environment)
+            targets.append(Target("widgets", message, _forget_device_token(device, "widget_token")))
+    return targets
 
 
 async def dispatch(
