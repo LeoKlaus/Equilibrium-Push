@@ -22,8 +22,12 @@ def create_db_engine(path: Path) -> Engine:
     return engine
 
 
-def run_migrations(path: Path) -> None:
+def alembic_config(path: Path) -> Config:
     config = Config()
     config.set_main_option("script_location", str(Path(__file__).parent.parent / "migrations"))
     config.set_main_option("sqlalchemy.url", f"sqlite:///{path}".replace("%", "%%"))
-    command.upgrade(config, "head")
+    return config
+
+
+def run_migrations(path: Path) -> None:
+    command.upgrade(alembic_config(path), "head")

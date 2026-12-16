@@ -6,6 +6,7 @@ from fastapi import FastAPI, Request, Response
 from sqlalchemy import text
 
 from relay.db import DATABASE_PATH, create_db_engine, run_migrations
+from relay.routers import router
 
 
 def create_app(database_path: Path = DATABASE_PATH) -> FastAPI:
@@ -19,6 +20,8 @@ def create_app(database_path: Path = DATABASE_PATH) -> FastAPI:
             app.state.engine.dispose()
 
     app = FastAPI(title="Equilibrium Push Relay", lifespan=lifespan)
+
+    app.include_router(router)
 
     @app.get("/health")
     def health(request: Request, response: Response) -> dict:
