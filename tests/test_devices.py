@@ -2,31 +2,9 @@ import pytest
 from sqlmodel import Session, select
 
 from relay.models import Activity, Device
+from tests.conftest import Account
 
 A, B, C = "a" * 64, "b" * 64, "c" * 64
-
-
-class Account:
-    def __init__(self, client) -> None:
-        self.client = client
-        self.headers = {"Authorization": f"Bearer {client.post('/hubs').json()['secret']}"}
-
-    def put_device(self, device_id="phone", **body) -> int:
-        body.setdefault("environment", "production")
-        return self.client.put(f"/devices/{device_id}", json=body, headers=self.headers).status_code
-
-    def put_activity(self, activity_id="act1", device_id="phone", **body) -> int:
-        body.setdefault("token", A)
-        path = f"/devices/{device_id}/activities/{activity_id}"
-        return self.client.put(path, json=body, headers=self.headers).status_code
-
-    def delete(self, path: str) -> int:
-        return self.client.delete(path, headers=self.headers).status_code
-
-
-@pytest.fixture
-def account(client) -> Account:
-    return Account(client)
 
 
 def devices(client) -> list[Device]:

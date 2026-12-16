@@ -1,6 +1,7 @@
+from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 Token = Annotated[str, StringConstraints(pattern=r"^[0-9a-fA-F]{32,200}$", to_lower=True)]
 
@@ -20,3 +21,28 @@ class DeviceRegistration(BaseModel):
 class ActivityRegistration(BaseModel):
     token: Token
     scene_id: int | None = None
+
+
+class NotifyRequest(BaseModel):
+    """What the hub's webhook sends for a scene event."""
+
+    event: Literal["scene.starting", "scene.started", "scene.stopping", "scene.stopped"]
+    scene_id: int | None = None
+    scene_name: str | None = Field(default=None, max_length=200)
+    timestamp: datetime | None = None
+
+    @field_validator("scene_id", mode="before")
+    @classmethod
+    def _empty_scene_id(cls, value: object) -> object:
+        return None if value == "" else value
+
+
+class PushCounts(BaseModel):
+    sent: int = 0
+    failed: int = 0
+    removed: int = 0
+
+
+class NotifyResult(BaseModel):
+    live_activity: PushCounts
+    widgets: PushCounts

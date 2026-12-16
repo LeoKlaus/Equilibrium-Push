@@ -1,0 +1,211 @@
+from datetime import UTC, datetime
+
+import pytest
+from sqlmodel import Session, select
+
+from relay.models import Activity, Device
+
+A, B, C, D, E = "a" * 64, "b" * 64, "c" * 64, "d" * 64, "e" * 64
+
+
+def by_token(apns) -> dict[str, dict]:
+    return {m.token: m.payload["aps"] for m in apns.sent}
+
+
+def stored(client, model):
+    with Session(client.app.state.engine) as session:
+        return list(session.exec(select(model)))
+
+
+def test_notify_needs_the_secret(client):
+    assert client.post("/notify", json={"event": "scene.started"}).status_code == 401
+    assert client.post("/notify", json={"event": "scene.started"}, headers={"Authorization": "Bearer x"}).status_code == 401
+
+
+@pytest.mark.parametrize("event", ["scene.paused", "started", ""])
+def test_unknown_events_are_rejected(account, event):
+    assert account.notify(event).status_code == 422
+
+
+def test_starting_starts_the_activity_and_does_not_reload_widgets(account, apns):
+    account.put_device(push_to_start_token=A, widget_token=B)
+
+    response = account.notify("scene.starting", scene_id=3, scene_name="Watch TV")
+
+    assert response.json() == {
+        "live_activity": {"sent": 1, "failed": 0, "removed": 0},
+        "widgets": {"sent": 0, "failed": 0, "removed": 0},
+    }
+    (message,) = apns.sent
+    aps = message.payload["aps"]
+    assert (message.token, message.push_type, message.priority, message.expiration) == (A, "liveactivity", 10, 0)
+    assert aps["event"] == "start"
+    assert aps["attributes-type"] == "SceneActivityAttributes"
+    assert aps["attributes"] == {}
+    assert aps["content-state"] == {"sceneId": 3, "sceneName": "Watch TV", "status": "starting"}
+
+
+def test_started_updates_the_activity_and_reloads_widgets(account, apns):
+    account.put_device(push_to_start_token=A, widget_token=B)
+    account.put_activity(token=C)
+
+    response = account.notify("scene.started", scene_id=3, scene_name="Watch TV")
+
+    assert response.json()["live_activity"]["sent"] == 1
+    assert response.json()["widgets"]["sent"] == 1
+    sent = {m.token: m for m in apns.sent}
+    assert set(sent) == {B, C}
+    update = sent[C]
+    assert (update.priority, update.expiration) == (5, 0)
+    assert update.payload["aps"]["event"] == "update"
+    assert update.payload["aps"]["content-state"]["status"] == "active"
+    assert "attributes-type" not in update.payload["aps"]
+    widget = sent[B]
+    assert (widget.push_type, widget.payload, widget.collapse_id) == ("widgets", {"aps": {"content-changed": True}}, "widgets")
+
+
+def test_stopping_updates_the_activity_only(account, apns):
+    account.put_device(widget_token=B)
+    account.put_activity(token=C)
+
+    account.notify("scene.stopping", scene_id=3)
+
+    assert by_token(apns) == {C: apns.sent[0].payload["aps"]}
+    assert apns.sent[0].payload["aps"]["content-state"]["status"] == "stopping"
+
+
+def test_stopped_ends_the_activity_and_reloads_widgets(account, apns):
+    account.put_device(widget_token=B)
+    account.put_activity(token=C)
+
+    account.notify("scene.stopped", scene_id=3, timestamp="2026-12-16T09:41:00Z")
+
+    sent = {m.token: m for m in apns.sent}
+    assert set(sent) == {B, C}
+    end = sent[C]
+    moment = int(datetime(2026, 12, 16, 9, 41, tzinfo=UTC).timestamp())
+    assert end.payload["aps"]["event"] == "end"
+    assert end.payload["aps"]["dismissal-date"] == moment
+    assert end.payload["aps"]["content-state"]["status"] == "stopped"
+    assert (end.priority, end.expiration > 0) == (10, True)
+
+
+def test_timestamp_defaults_to_now_and_can_be_given(account, apns):
+    account.put_device()
+    account.put_activity(token=A)
+
+    account.notify("scene.stopping")
+    account.notify("scene.stopping", timestamp="2026-12-16T09:41:00Z")
+
+    now = datetime.now(UTC).timestamp()
+    assert abs(apns.sent[0].payload["aps"]["timestamp"] - now) < 5
+    assert apns.sent[1].payload["aps"]["timestamp"] == int(datetime(2026, 12, 16, 9, 41, tzinfo=UTC).timestamp())
+
+
+def test_updates_only_reach_activities_of_that_scene(account, apns):
+    account.put_device()
+    account.put_activity("act1", token=A, scene_id=1)
+    account.put_activity("act2", token=B, scene_id=2)
+    account.put_activity("act3", token=C)
+
+    account.notify("scene.stopping", scene_id=1)
+
+    assert {m.token for m in apns.sent} == {A, C}
+
+
+def test_without_a_scene_id_every_activity_is_updated(account, apns):
+    account.put_device()
+    account.put_activity("act1", token=A, scene_id=1)
+    account.put_activity("act2", token=B, scene_id=2)
+
+    account.notify("scene.stopping")
+
+    assert {m.token for m in apns.sent} == {A, B}
+
+
+def test_an_empty_scene_id_counts_as_none(account, apns):
+    account.put_device()
+    account.put_activity(token=A, scene_id=1)
+
+    assert account.notify("scene.stopping", scene_id="").status_code == 200
+    assert len(apns.sent) == 1
+
+
+def test_starting_on_a_device_that_shows_the_activity_updates_it(account, apns):
+    account.put_device("phone", push_to_start_token=A)
+    account.put_device("ipad", push_to_start_token=B)
+    account.put_activity("act1", "phone", token=C, scene_id=3)
+
+    account.notify("scene.starting", scene_id=3, scene_name="Watch TV")
+
+    assert {m.token: m.payload["aps"]["event"] for m in apns.sent} == {B: "start", C: "update"}
+
+
+def test_each_device_uses_its_own_environment(account, apns):
+    account.put_device("phone", widget_token=A, environment="sandbox")
+    account.put_device("ipad", widget_token=B, environment="production")
+
+    account.notify("scene.started")
+
+    assert {m.token: m.environment for m in apns.sent} == {A: "sandbox", B: "production"}
+
+
+def test_other_hubs_are_not_touched(client, account, apns):
+    other = type(account)(client)
+    account.put_device(widget_token=A)
+    other.put_device(widget_token=B)
+
+    account.notify("scene.started")
+
+    assert [m.token for m in apns.sent] == [A]
+
+
+def test_dead_tokens_are_forgotten_and_counted(client, account, apns):
+    from relay.apns import ApnsResult
+
+    account.put_device("phone", push_to_start_token=A, widget_token=B)
+    account.put_device("ipad", push_to_start_token=C)
+    account.put_activity("act1", "phone", token=D)
+    apns.results[B] = ApnsResult(410, "Unregistered")
+    apns.results[D] = ApnsResult(400, "BadDeviceToken")
+
+    body = account.notify("scene.started").json()
+
+    assert body["live_activity"] == {"sent": 0, "failed": 1, "removed": 1}
+    assert body["widgets"] == {"sent": 0, "failed": 1, "removed": 1}
+    assert {d.device_id: (d.push_to_start_token, d.widget_token) for d in stored(client, Device)} == {
+        "phone": (A, None),
+        "ipad": (C, None),
+    }
+    assert stored(client, Activity) == []
+
+
+def test_other_failures_keep_the_token(client, account, apns):
+    from relay.apns import ApnsResult
+
+    account.put_device(widget_token=A)
+    apns.results[A] = ApnsResult(403, "InvalidProviderToken")
+
+    body = account.notify("scene.started").json()
+
+    assert body["widgets"] == {"sent": 0, "failed": 1, "removed": 0}
+    assert stored(client, Device)[0].widget_token == A
+
+
+def test_nothing_registered_sends_nothing(account, apns):
+    assert account.notify("scene.started").status_code == 200
+    assert apns.sent == []
+
+
+def test_without_apns_configuration_notify_answers_503(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from relay.app import create_app
+
+    for name in ("APNS_KEY_ID", "APNS_TEAM_ID", "APNS_BUNDLE_ID", "APNS_KEY_PATH"):
+        monkeypatch.delenv(name, raising=False)
+
+    with TestClient(create_app(tmp_path / "relay.db")) as client:
+        secret = client.post("/hubs").json()["secret"]
+        response = client.post("/notify", json={"event": "scene.started"}, headers={"Authorization": f"Bearer {secret}"})
+        assert response.status_code == 503
