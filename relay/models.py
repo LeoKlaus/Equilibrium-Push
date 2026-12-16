@@ -13,6 +13,7 @@ class Hub(SQLModel, table=True):
 
     key_hash: str = Field(primary_key=True)
     created_at: datetime = Field(default_factory=utcnow)
+    touched_at: datetime = Field(default_factory=utcnow)
 
 
 class Device(SQLModel, table=True):

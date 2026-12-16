@@ -1,3 +1,5 @@
+import asyncio
+import contextlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -5,9 +7,12 @@ from pathlib import Path
 from fastapi import FastAPI, Request, Response
 from sqlalchemy import text
 
+from relay import limits
 from relay.apns import ApnsClient, ApnsSender
+from relay.cleanup import cleanup_loop
 from relay.config import apns_config_from_env
 from relay.db import DATABASE_PATH, create_db_engine, run_migrations
+from relay.ratelimit import RateLimiter
 from relay.routers import devices, hubs, notify
 
 
@@ -23,14 +28,20 @@ def create_app(database_path: Path = DATABASE_PATH, apns: ApnsSender | None = No
         if sender is None and (config := apns_config_from_env()):
             sender = ApnsClient(config.key_id, config.team_id, config.bundle_id, config.key_path.read_text())
         app.state.apns = sender
+        cleanup = asyncio.create_task(cleanup_loop(app.state.engine))
         try:
             yield
         finally:
+            cleanup.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await cleanup
             if sender is not None:
                 await sender.aclose()
             app.state.engine.dispose()
 
     app = FastAPI(title="Equilibrium Push Relay", lifespan=lifespan)
+    app.state.signup_limiter = RateLimiter(limits.SIGNUPS_PER_HOUR, 3600)
+    app.state.notify_limiter = RateLimiter(limits.NOTIFIES_PER_MINUTE, 60)
     app.include_router(hubs.router)
     app.include_router(devices.router)
     app.include_router(notify.router)

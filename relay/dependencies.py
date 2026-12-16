@@ -6,6 +6,7 @@ from sqlmodel import Session
 
 from relay.auth import hash_secret
 from relay.models import Hub
+from relay.ratelimit import RateLimiter
 
 
 def get_session(request: Request) -> Iterator[Session]:
@@ -26,3 +27,7 @@ def get_current_hub(session: SessionDep, authorization: Annotated[str | None, He
 
 
 CurrentHubDep = Annotated[Hub, Depends(get_current_hub)]
+
+
+def too_many_requests(limiter: RateLimiter, key: str) -> HTTPException:
+    return HTTPException(429, "Too many requests.", headers={"Retry-After": str(limiter.retry_after(key))})

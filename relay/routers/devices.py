@@ -1,8 +1,9 @@
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Response
-from sqlmodel import Session, col, select
+from sqlmodel import Session, col, func, select
 
+from relay import limits
 from relay.dependencies import CurrentHubDep, SessionDep
 from relay.models import Activity, Device, Hub, utcnow
 from relay.schemas import ActivityRegistration, DeviceRegistration
@@ -26,9 +27,14 @@ def _release(session: Session, hub: Hub, column: str, token: str, keep: Device) 
 def put_device(device_id: Id, body: DeviceRegistration, hub: CurrentHubDep, session: SessionDep) -> Response:
     device = session.get(Device, (hub.key_hash, device_id))
     if device is None:
+        count = session.exec(select(func.count()).select_from(Device).where(Device.hub_key_hash == hub.key_hash)).one()
+        if count >= limits.MAX_DEVICES_PER_HUB:
+            raise HTTPException(409, "Too many devices registered for this hub.")
         device = Device(hub_key_hash=hub.key_hash, device_id=device_id, environment=body.environment)
     device.environment = body.environment
     device.updated_at = utcnow()
+    hub.touched_at = utcnow()
+    session.add(hub)
 
     for column in ("push_to_start_token", "widget_token"):
         if column in body.model_fields_set:
@@ -62,9 +68,17 @@ def put_activity(
         if (other.hub_key_hash, other.device_id, other.activity_id) != (hub.key_hash, device_id, activity_id):
             session.delete(other)
 
-    activity = session.get(Activity, (hub.key_hash, device_id, activity_id)) or Activity(
-        hub_key_hash=hub.key_hash, device_id=device_id, activity_id=activity_id, token=body.token
-    )
+    activity = session.get(Activity, (hub.key_hash, device_id, activity_id))
+    if activity is None:
+        session.flush()
+        count = session.exec(
+            select(func.count())
+            .select_from(Activity)
+            .where(Activity.hub_key_hash == hub.key_hash, Activity.device_id == device_id)
+        ).one()
+        if count >= limits.MAX_ACTIVITIES_PER_DEVICE:
+            raise HTTPException(409, "Too many activities registered for this device.")
+        activity = Activity(hub_key_hash=hub.key_hash, device_id=device_id, activity_id=activity_id, token=body.token)
     activity.token = body.token
     activity.scene_id = body.scene_id
     activity.updated_at = utcnow()

@@ -7,8 +7,9 @@ from typing import Literal
 
 from sqlmodel import Session, col, select
 
+from relay import limits
 from relay.apns import ApnsMessage, ApnsSender
-from relay.models import Activity, Device, Hub
+from relay.models import Activity, Device, Hub, utcnow
 from relay.payloads import ACTIONS, epoch, live_activity_message, widget_message
 from relay.schemas import NotifyRequest, NotifyResult, PushCounts
 
@@ -46,6 +47,8 @@ def _live_activity_targets(
             Device.device_id == Activity.device_id,
         )
     ).all()
+    cutoff = utcnow() - limits.ACTIVITY_MAX_AGE
+    rows = [(a, d) for a, d in rows if a.updated_at > cutoff]
     if request.scene_id is not None:
         rows = [(a, d) for a, d in rows if a.scene_id in (None, request.scene_id)]
 
@@ -116,6 +119,8 @@ async def dispatch(
             count.removed += 1
         else:
             logger.warning(f"APNs answered {result.status} {result.reason} for a {target.kind} push")
+    hub.touched_at = utcnow()
+    session.add(hub)
     session.commit()
 
     return NotifyResult(live_activity=counts["live_activity"], widgets=counts["widgets"])
