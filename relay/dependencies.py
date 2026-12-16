@@ -5,7 +5,7 @@ from fastapi import Depends, Header, HTTPException, Request
 from sqlmodel import Session
 
 from relay.auth import hash_secret
-from relay.models import User
+from relay.models import Hub
 
 
 def get_session(request: Request) -> Iterator[Session]:
@@ -16,13 +16,13 @@ def get_session(request: Request) -> Iterator[Session]:
 SessionDep = Annotated[Session, Depends(get_session)]
 
 
-def get_current_user(session: SessionDep, authorization: Annotated[str | None, Header()] = None) -> User:
-    """The user whose secret is sent as `Authorization: Bearer <secret>`."""
+def get_current_hub(session: SessionDep, authorization: Annotated[str | None, Header()] = None) -> Hub:
+    """The hub whose secret is sent as `Authorization: Bearer <secret>`."""
     scheme, _, secret = (authorization or "").partition(" ")
-    user = session.get(User, hash_secret(secret.strip())) if scheme.lower() == "bearer" and secret.strip() else None
-    if user is None:
+    hub = session.get(Hub, hash_secret(secret.strip())) if scheme.lower() == "bearer" and secret.strip() else None
+    if hub is None:
         raise HTTPException(401, "Invalid secret.", headers={"WWW-Authenticate": "Bearer"})
-    return user
+    return hub
 
 
-CurrentUserDep = Annotated[User, Depends(get_current_user)]
+CurrentHubDep = Annotated[Hub, Depends(get_current_hub)]

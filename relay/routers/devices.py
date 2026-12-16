@@ -1,0 +1,82 @@
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Path, Response
+from sqlmodel import Session, col, select
+
+from relay.dependencies import CurrentHubDep, SessionDep
+from relay.models import Activity, Device, Hub, utcnow
+from relay.schemas import ActivityRegistration, DeviceRegistration
+
+router = APIRouter(prefix="/devices", tags=["devices"])
+
+Id = Annotated[str, Path(min_length=1, max_length=100)]
+
+
+def _release(session: Session, hub: Hub, column: str, token: str, keep: Device) -> None:
+    """A token belongs to one device of a hub: a reinstall may hand it to a new device id. The same
+    phone can still be registered with other hubs."""
+    query = select(Device).where(Device.hub_key_hash == hub.key_hash, col(getattr(Device, column)) == token)
+    for device in session.exec(query):
+        if device is not keep:
+            setattr(device, column, None)
+            session.add(device)
+
+
+@router.put("/{device_id}", status_code=204)
+def put_device(device_id: Id, body: DeviceRegistration, hub: CurrentHubDep, session: SessionDep) -> Response:
+    device = session.get(Device, (hub.key_hash, device_id))
+    if device is None:
+        device = Device(hub_key_hash=hub.key_hash, device_id=device_id, environment=body.environment)
+    device.environment = body.environment
+    device.updated_at = utcnow()
+
+    for column in ("push_to_start_token", "widget_token"):
+        if column in body.model_fields_set:
+            token = getattr(body, column)
+            setattr(device, column, token)
+            if token is not None:
+                _release(session, hub, column, token, device)
+    session.add(device)
+    session.commit()
+    return Response(status_code=204)
+
+
+@router.delete("/{device_id}", status_code=204)
+def delete_device(device_id: Id, hub: CurrentHubDep, session: SessionDep) -> Response:
+    device = session.get(Device, (hub.key_hash, device_id))
+    if device is not None:
+        session.delete(device)
+        session.commit()
+    return Response(status_code=204)
+
+
+@router.put("/{device_id}/activities/{activity_id}", status_code=204)
+def put_activity(
+    device_id: Id, activity_id: Id, body: ActivityRegistration, hub: CurrentHubDep, session: SessionDep
+) -> Response:
+    if session.get(Device, (hub.key_hash, device_id)) is None:
+        raise HTTPException(404, "Unknown device: register it first.")
+
+    # An activity token belongs to one activity.
+    for other in session.exec(select(Activity).where(Activity.hub_key_hash == hub.key_hash, Activity.token == body.token)):
+        if (other.hub_key_hash, other.device_id, other.activity_id) != (hub.key_hash, device_id, activity_id):
+            session.delete(other)
+
+    activity = session.get(Activity, (hub.key_hash, device_id, activity_id)) or Activity(
+        hub_key_hash=hub.key_hash, device_id=device_id, activity_id=activity_id, token=body.token
+    )
+    activity.token = body.token
+    activity.scene_id = body.scene_id
+    activity.updated_at = utcnow()
+    session.add(activity)
+    session.commit()
+    return Response(status_code=204)
+
+
+@router.delete("/{device_id}/activities/{activity_id}", status_code=204)
+def delete_activity(device_id: Id, activity_id: Id, hub: CurrentHubDep, session: SessionDep) -> Response:
+    activity = session.get(Activity, (hub.key_hash, device_id, activity_id))
+    if activity is not None:
+        session.delete(activity)
+        session.commit()
+    return Response(status_code=204)
