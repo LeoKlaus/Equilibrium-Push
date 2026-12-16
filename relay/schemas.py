@@ -29,6 +29,7 @@ class NotifyRequest(BaseModel):
     event: Literal["scene.starting", "scene.started", "scene.stopping", "scene.stopped"]
     scene_id: int | None = None
     scene_name: str | None = Field(default=None, max_length=200)
+    hub_name: str | None = Field(default=None, max_length=200)
     timestamp: datetime | None = None
 
     @field_validator("scene_id", mode="before")

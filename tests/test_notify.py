@@ -30,7 +30,7 @@ def test_unknown_events_are_rejected(account, event):
 def test_starting_starts_the_activity_and_does_not_reload_widgets(account, apns):
     account.put_device(push_to_start_token=A, widget_token=B)
 
-    response = account.notify("scene.starting", scene_id=3, scene_name="Watch TV")
+    response = account.notify("scene.starting", scene_id=3, scene_name="Watch TV", hub_name="Living Room")
 
     assert response.json() == {
         "live_activity": {"sent": 1, "failed": 0, "removed": 0},
@@ -42,7 +42,12 @@ def test_starting_starts_the_activity_and_does_not_reload_widgets(account, apns)
     assert aps["event"] == "start"
     assert aps["attributes-type"] == "SceneActivityAttributes"
     assert aps["attributes"] == {}
-    assert aps["content-state"] == {"sceneId": 3, "sceneName": "Watch TV", "status": "starting"}
+    assert aps["content-state"] == {
+        "sceneId": 3,
+        "sceneName": "Watch TV",
+        "hubName": "Living Room",
+        "status": "starting",
+    }
 
 
 def test_started_updates_the_activity_and_reloads_widgets(account, apns):

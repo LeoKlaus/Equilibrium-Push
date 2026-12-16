@@ -33,6 +33,7 @@ In the Equilibrium app's webhook settings: method `POST`, URL `https://<relay>/n
   "event": "{{ EVENT }}",
   "scene_id": "{{ SCENE_ID }}",
   "scene_name": "{{ SCENE_NAME }}",
+  "hub_name": "{{ INSTANCE_NAME }}",
   "timestamp": "{{ TIMESTAMP }}"
 }
 ```

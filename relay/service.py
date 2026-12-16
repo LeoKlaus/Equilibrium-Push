@@ -98,6 +98,7 @@ async def dispatch(
     content_state = {
         "sceneId": request.scene_id,
         "sceneName": request.scene_name or "",
+        "hubName": request.hub_name or "",
         "status": action.status,
     }
 
