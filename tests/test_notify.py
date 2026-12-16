@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 import pytest
 from sqlmodel import Session, select
 
+from relay import service
 from relay.models import Activity, Device
 
 A, B, C, D, E = "a" * 64, "b" * 64, "c" * 64, "d" * 64, "e" * 64
@@ -41,6 +42,7 @@ def test_starting_starts_the_activity_and_does_not_reload_widgets(account, apns)
     assert (message.token, message.push_type, message.priority, message.expiration) == (A, "liveactivity", 10, 0)
     assert aps["event"] == "start"
     assert aps["attributes-type"] == "SceneActivityAttributes"
+    assert aps["alert"] == {"title": "", "body": ""}
     assert aps["attributes"] == {}
     assert aps["content-state"] == {
         "sceneId": 3,
@@ -65,6 +67,7 @@ def test_started_updates_the_activity_and_reloads_widgets(account, apns):
     assert update.payload["aps"]["event"] == "update"
     assert update.payload["aps"]["content-state"]["status"] == "active"
     assert "attributes-type" not in update.payload["aps"]
+    assert "alert" not in update.payload["aps"]
     widget = sent[B]
     assert (widget.push_type, widget.payload, widget.collapse_id) == ("widgets", {"aps": {"content-changed": True}}, "widgets")
 
@@ -214,3 +217,61 @@ def test_without_apns_configuration_notify_answers_503(tmp_path, monkeypatch):
         secret = client.post("/hubs").json()["secret"]
         response = client.post("/notify", json={"event": "scene.started"}, headers={"Authorization": f"Bearer {secret}"})
         assert response.status_code == 503
+
+
+def test_an_activity_registering_late_is_caught_up(account, apns, monkeypatch):
+    monkeypatch.setattr(service, "_last_events", {})
+    account.put_device(push_to_start_token=A)
+    account.notify("scene.starting", scene_id=3, scene_name="TV")
+    account.notify("scene.started", scene_id=3, scene_name="TV")
+    assert [m.token for m in apns.sent] == [A]
+
+    account.put_activity(token=B, scene_id=3)
+
+    update = apns.sent[-1]
+    assert update.token == B
+    assert update.payload["aps"]["event"] == "update"
+    assert update.payload["aps"]["content-state"]["status"] == "active"
+
+
+def test_an_activity_registering_after_the_scene_stopped_is_ended(account, apns, monkeypatch):
+    monkeypatch.setattr(service, "_last_events", {})
+    account.put_device(push_to_start_token=A)
+    account.notify("scene.starting", scene_id=3)
+    account.notify("scene.stopped", scene_id=3)
+
+    account.put_activity(token=B, scene_id=3)
+
+    assert apns.sent[-1].token == B
+    assert apns.sent[-1].payload["aps"]["event"] == "end"
+
+
+def test_nothing_is_sent_to_an_activity_that_was_just_started(account, apns, monkeypatch):
+    monkeypatch.setattr(service, "_last_events", {})
+    account.put_device(push_to_start_token=A)
+    account.notify("scene.starting", scene_id=3)
+
+    account.put_activity(token=B, scene_id=3)
+
+    assert [m.token for m in apns.sent] == [A]
+
+
+def test_old_or_other_scene_events_are_not_replayed(account, apns, monkeypatch):
+    monkeypatch.setattr(service, "_last_events", {})
+    monkeypatch.setattr(service, "LAST_EVENT_MAX_AGE", 0)
+    account.put_device(push_to_start_token=A)
+    account.notify("scene.started", scene_id=3)
+
+    account.put_activity(token=B, scene_id=3)
+
+    assert apns.sent == []
+
+
+def test_an_activity_of_another_scene_is_not_caught_up(account, apns, monkeypatch):
+    monkeypatch.setattr(service, "_last_events", {})
+    account.put_device()
+    account.notify("scene.started", scene_id=3)
+
+    account.put_activity(token=B, scene_id=4)
+
+    assert apns.sent == []

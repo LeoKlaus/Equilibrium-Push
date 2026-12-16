@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -16,8 +17,20 @@ from relay.ratelimit import RateLimiter
 from relay.routers import devices, hubs, notify
 
 
+def _log_to_stderr() -> None:
+    """Uvicorn only configures its own loggers; without this the relay's INFO lines are dropped."""
+    logger = logging.getLogger("relay")
+    if not logger.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(levelname)s:     %(message)s"))
+        logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+
+
 def create_app(database_path: Path = DATABASE_PATH, apns: ApnsSender | None = None) -> FastAPI:
     """`apns` is a testing hook: None builds the real client from the environment, if it's configured."""
+
+    _log_to_stderr()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:

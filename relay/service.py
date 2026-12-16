@@ -16,6 +16,54 @@ from relay.schemas import NotifyRequest, NotifyResult, PushCounts
 logger = logging.getLogger("relay")
 
 
+# A started activity registers its own token a moment after it appears, so an event can arrive before
+# there's anyone to send it to. The latest event of each hub is kept (in memory only) to catch such an
+# activity up when it registers.
+LAST_EVENT_MAX_AGE = 120
+
+
+@dataclass
+class LastEvent:
+    event: str
+    scene_id: int | None
+    content_state: dict
+    timestamp: int
+    at: float
+
+
+_last_events: dict[str, LastEvent] = {}
+
+
+def _remember(hub: Hub, request: NotifyRequest, content_state: dict, timestamp: int) -> None:
+    now = time.monotonic()
+    for key in [key for key, last in _last_events.items() if now - last.at >= LAST_EVENT_MAX_AGE]:
+        del _last_events[key]
+    _last_events[hub.key_hash] = LastEvent(request.event, request.scene_id, content_state, timestamp, now)
+
+
+async def catch_up(session: Session, hub: Hub, activity: Activity, device: Device, apns: ApnsSender) -> None:
+    """Sends a newly registered activity the hub's latest event, if it missed it."""
+    last = _last_events.get(hub.key_hash)
+    if last is None or time.monotonic() - last.at >= LAST_EVENT_MAX_AGE:
+        return
+    action = ACTIONS[last.event]
+    if action.live_activity == "start":
+        return  # The activity was just started with this very state.
+    if last.scene_id is not None and activity.scene_id not in (None, last.scene_id):
+        return
+
+    message = live_activity_message(
+        activity.token, device.environment, action.live_activity, last.content_state, last.timestamp, int(time.time())
+    )
+    result = await apns.send(message)
+    if not result.ok:
+        logger.warning(f"APNs answered {result.status} {result.reason} for a live_activity push")
+        if result.token_is_dead:
+            session.delete(activity)
+            session.commit()
+    logger.info(f"{last.event} (catch-up): {'sent' if result.ok else 'failed'}")
+
+
 @dataclass
 class Target:
     kind: Literal["live_activity", "widgets"]
@@ -115,11 +163,12 @@ async def dispatch(
             count.sent += 1
             continue
         count.failed += 1
+        logger.warning(f"APNs answered {result.status} {result.reason} for a {target.kind} push")
         if result.token_is_dead:
             target.forget(session)
             count.removed += 1
-        else:
-            logger.warning(f"APNs answered {result.status} {result.reason} for a {target.kind} push")
+    logger.info(f"{request.event}: live activity {counts['live_activity']}, widgets {counts['widgets']}")
+    _remember(hub, request, content_state, timestamp)
     hub.touched_at = utcnow()
     session.add(hub)
     session.commit()

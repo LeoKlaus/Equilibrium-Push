@@ -1,9 +1,9 @@
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Path, Response
+from fastapi import APIRouter, HTTPException, Path, Request, Response
 from sqlmodel import Session, col, func, select
 
-from relay import limits
+from relay import limits, service
 from relay.dependencies import CurrentHubDep, SessionDep
 from relay.models import Activity, Device, Hub, utcnow
 from relay.schemas import ActivityRegistration, DeviceRegistration
@@ -57,10 +57,11 @@ def delete_device(device_id: Id, hub: CurrentHubDep, session: SessionDep) -> Res
 
 
 @router.put("/{device_id}/activities/{activity_id}", status_code=204)
-def put_activity(
-    device_id: Id, activity_id: Id, body: ActivityRegistration, hub: CurrentHubDep, session: SessionDep
+async def put_activity(
+    device_id: Id, activity_id: Id, body: ActivityRegistration, hub: CurrentHubDep, session: SessionDep, request: Request
 ) -> Response:
-    if session.get(Device, (hub.key_hash, device_id)) is None:
+    device = session.get(Device, (hub.key_hash, device_id))
+    if device is None:
         raise HTTPException(404, "Unknown device: register it first.")
 
     # An activity token belongs to one activity.
@@ -84,6 +85,8 @@ def put_activity(
     activity.updated_at = utcnow()
     session.add(activity)
     session.commit()
+    if request.app.state.apns is not None:
+        await service.catch_up(session, hub, activity, device, request.app.state.apns)
     return Response(status_code=204)
 
 

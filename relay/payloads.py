@@ -49,6 +49,7 @@ def live_activity_message(
     if event == "start":
         aps["attributes-type"] = ATTRIBUTES_TYPE
         aps["attributes"] = {}
+        aps["alert"] = {"title": "", "body": ""}
     if event == "end":
         aps["dismissal-date"] = timestamp
 
