@@ -29,6 +29,23 @@ class Device(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utcnow)
 
 
+class Control(SQLModel, table=True):
+    """A control in Control Center. Each one the user adds has its own push token."""
+
+    __tablename__ = "controls"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["hub_key_hash", "device_id"],
+            ["devices.hub_key_hash", "devices.device_id"],
+            ondelete="CASCADE",
+        ),
+    )
+
+    hub_key_hash: str = Field(primary_key=True)
+    device_id: str = Field(primary_key=True)
+    token: str = Field(primary_key=True)
+
+
 class Activity(SQLModel, table=True):
     """A running Live Activity and the token that updates it."""
 

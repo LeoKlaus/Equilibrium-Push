@@ -22,6 +22,11 @@ class ActivityRegistration(BaseModel):
     scene_id: int | None = None
 
 
+class ControlsRegistration(BaseModel):
+    """All the push tokens of the device's controls; the ones that are left out are forgotten."""
+    tokens: Annotated[list[Token], Field(max_length=100)]
+
+
 class NotifyRequest(BaseModel):
     """What the hub's webhook sends for a scene event."""
 
@@ -45,3 +50,4 @@ class PushCounts(BaseModel):
 class NotifyResult(BaseModel):
     live_activity: PushCounts
     widgets: PushCounts
+    controls: PushCounts

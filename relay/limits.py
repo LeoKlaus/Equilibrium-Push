@@ -5,6 +5,7 @@ NOTIFIES_PER_MINUTE = 60  # per hub
 
 MAX_DEVICES_PER_HUB = 20
 MAX_ACTIVITIES_PER_DEVICE = 10
+MAX_CONTROLS_PER_DEVICE = 50
 
 # A Live Activity lasts 8 hours at most, plus up to 4 on the lock screen.
 ACTIVITY_MAX_AGE = timedelta(hours=12)

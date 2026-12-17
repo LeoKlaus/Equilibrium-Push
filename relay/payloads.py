@@ -53,6 +53,17 @@ def live_activity_message(
     )
 
 
+def control_message(token: str, environment: str) -> ApnsMessage:
+    return ApnsMessage(
+        token=token,
+        environment=environment,
+        push_type="controls",
+        priority=PRIORITY_NORMAL,
+        expiration=0,
+        payload={"aps": {"content-changed": True}},
+    )
+
+
 def widget_message(token: str, environment: str) -> ApnsMessage:
     return ApnsMessage(
         token=token,

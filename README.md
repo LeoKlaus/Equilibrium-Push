@@ -1,6 +1,6 @@
 # Equilibrium Push Relay
 
-Forwards scene changes from an Equilibrium hub to Apple's push service (APNs), to start and update **Live Activities** and to reload **widgets**.
+Forwards scene changes from an Equilibrium hub to Apple's push service (APNs), to start and update **Live Activities** and to reload **widgets** and **controls**.
 
 ```mermaid
 sequenceDiagram
@@ -13,10 +13,11 @@ sequenceDiagram
     Relay-->>App: secret
     App->>Hub: create a webhook with the secret
     App->>Relay: PUT /devices/{id} (push-to-start and widget tokens)
+    App->>Relay: PUT /devices/{id}/controls (the push tokens of the device's controls)
     App->>Relay: PUT /devices/{id}/activities/{id} (per running activity)
     Hub->>Relay: POST /notify on every scene event
-    Relay->>APNs: liveactivity and widgets pushes
-    APNs->>App: updates the activity, reloads widgets
+    Relay->>APNs: liveactivity, widgets and controls pushes
+    APNs->>App: updates the activity, reloads widgets and controls
 ```
 
 ## The secret

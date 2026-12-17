@@ -9,8 +9,8 @@ from sqlmodel import Session, col, select
 
 from relay import limits
 from relay.apns import ApnsMessage, ApnsSender
-from relay.models import Activity, Device, Hub, utcnow
-from relay.payloads import ACTIONS, live_activity_message, widget_message
+from relay.models import Activity, Control, Device, Hub, utcnow
+from relay.payloads import ACTIONS, control_message, live_activity_message, widget_message
 from relay.schemas import NotifyRequest, NotifyResult, PushCounts
 
 logger = logging.getLogger("relay")
@@ -64,7 +64,7 @@ async def catch_up(session: Session, hub: Hub, activity: Activity, device: Devic
 
 @dataclass
 class Target:
-    kind: Literal["live_activity", "widgets"]
+    kind: Literal["live_activity", "widgets", "controls"]
     message: ApnsMessage
     forget: Callable[[Session], None]
     forget_when_sent: bool = False
@@ -72,6 +72,10 @@ class Target:
 
 def _forget_activity(activity: Activity) -> Callable[[Session], None]:
     return lambda session: session.delete(activity)
+
+
+def _forget_control(control: Control) -> Callable[[Session], None]:
+    return lambda session: session.delete(control)
 
 
 def _forget_device_token(device: Device, column: str) -> Callable[[Session], None]:
@@ -137,6 +141,20 @@ def _widget_targets(session: Session, hub: Hub) -> list[Target]:
     return targets
 
 
+def _control_targets(session: Session, hub: Hub) -> list[Target]:
+    rows = session.exec(
+        select(Control, Device).where(
+            Control.hub_key_hash == hub.key_hash,
+            Device.hub_key_hash == Control.hub_key_hash,
+            Device.device_id == Control.device_id,
+        )
+    ).all()
+    return [
+        Target("controls", control_message(control.token, device.environment), _forget_control(control))
+        for control, device in rows
+    ]
+
+
 async def dispatch(
     session: Session, hub: Hub, request: NotifyRequest, apns: ApnsSender, now: int | None = None
 ) -> NotifyResult:
@@ -151,11 +169,11 @@ async def dispatch(
 
     targets = _live_activity_targets(session, hub, request, content_state, now)
     if action.reload_widgets:
-        targets += _widget_targets(session, hub)
+        targets += _widget_targets(session, hub) + _control_targets(session, hub)
 
     results = await asyncio.gather(*(apns.send(target.message) for target in targets))
 
-    counts = {"live_activity": PushCounts(), "widgets": PushCounts()}
+    counts = {"live_activity": PushCounts(), "widgets": PushCounts(), "controls": PushCounts()}
     for target, result in zip(targets, results, strict=True):
         count = counts[target.kind]
         if result.ok:
@@ -168,10 +186,13 @@ async def dispatch(
         if result.token_is_dead:
             target.forget(session)
             count.removed += 1
-    logger.info(f"{request.event}: live activity {counts['live_activity']}, widgets {counts['widgets']}")
+    logger.info(
+        f"{request.event}: live activity {counts['live_activity']}, widgets {counts['widgets']}, "
+        f"controls {counts['controls']}"
+    )
     _remember(hub, request, content_state)
     hub.touched_at = utcnow()
     session.add(hub)
     session.commit()
 
-    return NotifyResult(live_activity=counts["live_activity"], widgets=counts["widgets"])
+    return NotifyResult(live_activity=counts["live_activity"], widgets=counts["widgets"], controls=counts["controls"])

@@ -17,6 +17,7 @@ HOSTS = {
 TOPIC_SUFFIXES = {
     "liveactivity": ".push-type.liveactivity",
     "widgets": ".push-type.widgets",
+    "controls": ".push-type.controls",
 }
 
 PROVIDER_TOKEN_LIFETIME = 40 * 60

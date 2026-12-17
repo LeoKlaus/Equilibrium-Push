@@ -2,7 +2,7 @@ import pytest
 from sqlmodel import Session, select
 
 from relay import service
-from relay.models import Activity, Device
+from relay.models import Activity, Control, Device
 
 A, B, C, D, E = "a" * 64, "b" * 64, "c" * 64, "d" * 64, "e" * 64
 
@@ -34,6 +34,7 @@ def test_started_starts_the_activity_and_reloads_widgets(account, apns):
     assert response.json() == {
         "live_activity": {"sent": 1, "failed": 0, "removed": 0},
         "widgets": {"sent": 1, "failed": 0, "removed": 0},
+        "controls": {"sent": 0, "failed": 0, "removed": 0},
     }
     message = next(m for m in apns.sent if m.token == A)
     assert (message.token, message.push_type, message.priority, message.expiration) == (A, "liveactivity", 10, 0)
@@ -274,3 +275,57 @@ def test_a_new_scene_replaces_the_remembered_event_of_the_previous_one(account, 
     account.put_activity(token=B, scene_id=4)
 
     assert apns.sent == []
+
+
+def test_controls_are_reloaded_with_their_own_push(account, apns):
+    account.put_device("phone", environment="sandbox")
+    account.put_controls("phone", [A, B])
+
+    response = account.notify("scene.started", scene_id=3)
+
+    assert response.json()["controls"] == {"sent": 2, "failed": 0, "removed": 0}
+    sent = {m.token: m for m in apns.sent}
+    assert (sent[A].push_type, sent[A].payload, sent[A].priority, sent[A].environment) == (
+        "controls",
+        {"aps": {"content-changed": True}},
+        5,
+        "sandbox",
+    )
+    assert set(sent) == {A, B}
+
+
+def test_registering_controls_replaces_the_previous_ones(client, account):
+    account.put_device()
+    account.put_controls("phone", [A, B])
+    account.put_controls("phone", [B, C, C])
+
+    assert sorted(c.token for c in stored(client, Control)) == [B, C]
+
+
+def test_controls_need_a_registered_device(account):
+    assert account.put_controls("phone", [A]) == 404
+
+
+def test_dead_control_tokens_are_forgotten(client, account, apns):
+    from relay.apns import ApnsResult
+
+    account.put_device()
+    account.put_controls("phone", [A, B])
+    apns.results[A] = ApnsResult(410, "Unregistered")
+
+    body = account.notify("scene.stopped").json()
+
+    assert body["controls"] == {"sent": 1, "failed": 1, "removed": 1}
+    assert [c.token for c in stored(client, Control)] == [B]
+
+
+def test_controls_of_other_hubs_are_not_reloaded(client, account, apns):
+    other = type(account)(client)
+    account.put_device()
+    other.put_device()
+    account.put_controls("phone", [A])
+    other.put_controls("phone", [B])
+
+    account.notify("scene.started")
+
+    assert [m.token for m in apns.sent] == [A]

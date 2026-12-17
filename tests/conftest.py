@@ -36,6 +36,9 @@ class Account:
         path = f"/devices/{device_id}/activities/{activity_id}"
         return self.client.put(path, json=body, headers=self.headers).status_code
 
+    def put_controls(self, device_id: str, tokens: list[str]) -> int:
+        return self.client.put(f"/devices/{device_id}/controls", json={"tokens": tokens}, headers=self.headers).status_code
+
     def delete(self, path: str) -> int:
         return self.client.delete(path, headers=self.headers).status_code
 

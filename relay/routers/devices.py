@@ -5,8 +5,8 @@ from sqlmodel import Session, col, func, select
 
 from relay import limits, service
 from relay.dependencies import CurrentHubDep, SessionDep
-from relay.models import Activity, Device, Hub, utcnow
-from relay.schemas import ActivityRegistration, DeviceRegistration
+from relay.models import Activity, Control, Device, Hub, utcnow
+from relay.schemas import ActivityRegistration, ControlsRegistration, DeviceRegistration
 
 router = APIRouter(prefix="/devices", tags=["devices"])
 
@@ -53,6 +53,27 @@ def delete_device(device_id: Id, hub: CurrentHubDep, session: SessionDep) -> Res
     if device is not None:
         session.delete(device)
         session.commit()
+    return Response(status_code=204)
+
+
+@router.put("/{device_id}/controls", status_code=204)
+def put_controls(device_id: Id, body: ControlsRegistration, hub: CurrentHubDep, session: SessionDep) -> Response:
+    if session.get(Device, (hub.key_hash, device_id)) is None:
+        raise HTTPException(404, "Unknown device: register it first.")
+    tokens = set(body.tokens)
+    if len(tokens) > limits.MAX_CONTROLS_PER_DEVICE:
+        raise HTTPException(409, "Too many controls registered for this device.")
+
+    for control in session.exec(select(Control).where(Control.hub_key_hash == hub.key_hash, Control.device_id == device_id)):
+        if control.token in tokens:
+            tokens.discard(control.token)
+        else:
+            session.delete(control)
+    for token in tokens:
+        session.add(Control(hub_key_hash=hub.key_hash, device_id=device_id, token=token))
+    hub.touched_at = utcnow()
+    session.add(hub)
+    session.commit()
     return Response(status_code=204)
 
 
