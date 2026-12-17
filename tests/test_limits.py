@@ -141,7 +141,7 @@ def test_notify_ignores_activities_that_must_have_ended(client, account, apns):
     account.put_activity("new", token=B)
     age(client, Activity, 13 * HOURS, a=hub_key(client), b="phone", c="old")
 
-    account.notify("scene.stopping")
+    account.notify("scene.started")
 
     assert [m.token for m in apns.sent] == [B]
 

@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import Literal
 
 from relay.apns import ApnsMessage
@@ -20,17 +19,9 @@ class Action:
 
 # What the relay does for each of the hub's scene events.
 ACTIONS: dict[str, Action] = {
-    "scene.starting": Action("start", "starting", reload_widgets=False),
-    "scene.started": Action("update", "active", reload_widgets=True),
-    "scene.stopping": Action("update", "stopping", reload_widgets=False),
+    "scene.started": Action("start", "active", reload_widgets=True),
     "scene.stopped": Action("end", "stopped", reload_widgets=True),
 }
-
-
-def epoch(value: datetime) -> int:
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=UTC)
-    return int(value.timestamp())
 
 
 def live_activity_message(
@@ -38,11 +29,10 @@ def live_activity_message(
     environment: str,
     event: Literal["start", "update", "end"],
     content_state: dict,
-    timestamp: int,
     now: int,
 ) -> ApnsMessage:
     aps: dict = {
-        "timestamp": timestamp,
+        "timestamp": now,
         "event": event,
         "content-state": content_state,
     }
@@ -51,7 +41,7 @@ def live_activity_message(
         aps["attributes"] = {}
         aps["alert"] = {"title": "", "body": ""}
     if event == "end":
-        aps["dismissal-date"] = timestamp
+        aps["dismissal-date"] = now
 
     return ApnsMessage(
         token=token,

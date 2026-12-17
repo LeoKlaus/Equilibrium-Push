@@ -1,4 +1,3 @@
-from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator
@@ -26,11 +25,10 @@ class ActivityRegistration(BaseModel):
 class NotifyRequest(BaseModel):
     """What the hub's webhook sends for a scene event."""
 
-    event: Literal["scene.starting", "scene.started", "scene.stopping", "scene.stopped"]
+    event: Literal["scene.started", "scene.stopped"]
     scene_id: int | None = None
     scene_name: str | None = Field(default=None, max_length=200)
     hub_name: str | None = Field(default=None, max_length=200)
-    timestamp: datetime | None = None
 
     @field_validator("scene_id", mode="before")
     @classmethod

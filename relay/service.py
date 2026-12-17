@@ -10,7 +10,7 @@ from sqlmodel import Session, col, select
 from relay import limits
 from relay.apns import ApnsMessage, ApnsSender
 from relay.models import Activity, Device, Hub, utcnow
-from relay.payloads import ACTIONS, epoch, live_activity_message, widget_message
+from relay.payloads import ACTIONS, live_activity_message, widget_message
 from relay.schemas import NotifyRequest, NotifyResult, PushCounts
 
 logger = logging.getLogger("relay")
@@ -27,18 +27,17 @@ class LastEvent:
     event: str
     scene_id: int | None
     content_state: dict
-    timestamp: int
     at: float
 
 
 _last_events: dict[str, LastEvent] = {}
 
 
-def _remember(hub: Hub, request: NotifyRequest, content_state: dict, timestamp: int) -> None:
+def _remember(hub: Hub, request: NotifyRequest, content_state: dict) -> None:
     now = time.monotonic()
     for key in [key for key, last in _last_events.items() if now - last.at >= LAST_EVENT_MAX_AGE]:
         del _last_events[key]
-    _last_events[hub.key_hash] = LastEvent(request.event, request.scene_id, content_state, timestamp, now)
+    _last_events[hub.key_hash] = LastEvent(request.event, request.scene_id, content_state, now)
 
 
 async def catch_up(session: Session, hub: Hub, activity: Activity, device: Device, apns: ApnsSender) -> None:
@@ -52,9 +51,8 @@ async def catch_up(session: Session, hub: Hub, activity: Activity, device: Devic
     if last.scene_id is not None and activity.scene_id not in (None, last.scene_id):
         return
 
-    message = live_activity_message(
-        activity.token, device.environment, action.live_activity, last.content_state, last.timestamp, int(time.time())
-    )
+    now = int(time.time())
+    message = live_activity_message(activity.token, device.environment, action.live_activity, last.content_state, now)
     result = await apns.send(message)
     if not result.ok:
         logger.warning(f"APNs answered {result.status} {result.reason} for a live_activity push")
@@ -69,6 +67,7 @@ class Target:
     kind: Literal["live_activity", "widgets"]
     message: ApnsMessage
     forget: Callable[[Session], None]
+    forget_when_sent: bool = False
 
 
 def _forget_activity(activity: Activity) -> Callable[[Session], None]:
@@ -84,7 +83,7 @@ def _forget_device_token(device: Device, column: str) -> Callable[[Session], Non
 
 
 def _live_activity_targets(
-    session: Session, hub: Hub, request: NotifyRequest, content_state: dict, timestamp: int, now: int
+    session: Session, hub: Hub, request: NotifyRequest, content_state: dict, now: int
 ) -> list[Target]:
     action = ACTIONS[request.event]
 
@@ -104,8 +103,9 @@ def _live_activity_targets(
     targets = [
         Target(
             "live_activity",
-            live_activity_message(activity.token, device.environment, event, content_state, timestamp, now),
+            live_activity_message(activity.token, device.environment, event, content_state, now),
             _forget_activity(activity),
+            forget_when_sent=event == "end",
         )
         for activity, device in rows
     ]
@@ -119,7 +119,7 @@ def _live_activity_targets(
             token = device.push_to_start_token
             if token is None or device.device_id in running_on:
                 continue
-            message = live_activity_message(token, device.environment, "start", content_state, timestamp, now)
+            message = live_activity_message(token, device.environment, "start", content_state, now)
             targets.append(Target("live_activity", message, _forget_device_token(device, "push_to_start_token")))
     return targets
 
@@ -142,7 +142,6 @@ async def dispatch(
 ) -> NotifyResult:
     now = int(time.time()) if now is None else now
     action = ACTIONS[request.event]
-    timestamp = epoch(request.timestamp) if request.timestamp else now
     content_state = {
         "sceneId": request.scene_id,
         "sceneName": request.scene_name or "",
@@ -150,7 +149,7 @@ async def dispatch(
         "status": action.status,
     }
 
-    targets = _live_activity_targets(session, hub, request, content_state, timestamp, now)
+    targets = _live_activity_targets(session, hub, request, content_state, now)
     if action.reload_widgets:
         targets += _widget_targets(session, hub)
 
@@ -161,6 +160,8 @@ async def dispatch(
         count = counts[target.kind]
         if result.ok:
             count.sent += 1
+            if target.forget_when_sent:
+                target.forget(session)
             continue
         count.failed += 1
         logger.warning(f"APNs answered {result.status} {result.reason} for a {target.kind} push")
@@ -168,7 +169,7 @@ async def dispatch(
             target.forget(session)
             count.removed += 1
     logger.info(f"{request.event}: live activity {counts['live_activity']}, widgets {counts['widgets']}")
-    _remember(hub, request, content_state, timestamp)
+    _remember(hub, request, content_state)
     hub.touched_at = utcnow()
     session.add(hub)
     session.commit()
